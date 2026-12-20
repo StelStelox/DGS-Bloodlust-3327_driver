@@ -13,6 +13,20 @@ pub struct BloodlustMouse {
     handle: rusb::DeviceHandle<rusb::GlobalContext>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum WaveDirection {
+    Forward = 0x00,
+    Reverse = 0x02,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum LightingMode {
+    Off,
+    Static { r: u8, g: u8, b: u8, brightness: u8 },
+    Wave { speed: u8, direction: WaveDirection },
+    Neon,
+}
+
 impl BloodlustMouse {
     pub fn open() -> rusb::Result<Self> {
         let handle =
@@ -26,11 +40,29 @@ impl BloodlustMouse {
         Ok(Self { handle })
     }
 
-    pub fn set_static_color(&self, r: u8, g: u8, b: u8, brightness: u8) -> rusb::Result<()> {
-        self.send_command([0x0C, r, g, b, 0x00, 0x00, 0x00])?;
-        thread::sleep(Duration::from_millis(25));
+    pub fn set_mode(&self, mode: LightingMode) -> rusb::Result<()> {
+        let mode_cmd = match mode {
+            LightingMode::Off => [0x0D, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+            LightingMode::Static {
+                r,
+                g,
+                b,
+                brightness,
+            } => {
+                self.send_command([0x0C, r, g, b, 0x00, 0x00, 0x00])?;
+                thread::sleep(Duration::from_millis(25));
 
-        self.send_command([0x0D, 0x01, brightness, 0x04, 0x00, 0x00, 0x00])?;
+                [0x0D, 0x01, brightness, 0x04, 0x00, 0x00, 0x00]
+            }
+            LightingMode::Wave { speed, direction } => {
+                let speed = speed.clamp(1, 4);
+                [0x0D, 0x02, speed, direction as u8, 0x00, 0x00, 0x00]
+            }
+            // Replace
+            LightingMode::Neon => [0x0D, 0x04, 0xFF, 0x02, 0x00, 0x00, 0x00],
+        };
+
+        self.send_command(mode_cmd)?;
         thread::sleep(Duration::from_millis(25));
 
         self.send_command([0x08, 0xAA, 0xCC, 0xEE, 0x00, 0x00, 0x00])?;
@@ -118,9 +150,27 @@ mod tests {
 
     #[test]
     #[ignore]
-    fn test_hardware_set_red_color() {
+    fn test_hardware_modes() {
         let mouse = BloodlustMouse::open().unwrap();
 
-        mouse.set_static_color(255, 0, 0, 0xFF).unwrap();
+        mouse
+            .set_mode(LightingMode::Static {
+                r: 79,
+                g: 255,
+                b: 79,
+                brightness: 0xFF,
+            })
+            .unwrap();
+        thread::sleep(Duration::from_secs(10));
+
+        mouse
+            .set_mode(LightingMode::Wave {
+                speed: 4,
+                direction: WaveDirection::Forward,
+            })
+            .unwrap();
+        thread::sleep(Duration::from_secs(10));
+
+        mouse.set_mode(LightingMode::Off).unwrap();
     }
 }
